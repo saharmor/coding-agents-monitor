@@ -4,6 +4,7 @@ import SwiftUI
 import UsageCore
 
 struct WidgetView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var store: UsageStore
     @AppStorage("usageWidgetCollapsed") private var isCollapsed = false
     @State private var showsWeekly = false
@@ -66,7 +67,7 @@ struct WidgetView: View {
         }
         .background {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.ultraThinMaterial)
+                .fill(colorScheme == .dark ? Color(white: 0.13) : Color(white: 0.95))
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
@@ -370,6 +371,7 @@ private struct ProviderLogo: View {
 }
 
 private struct CollapsedProviderView: View {
+    @Environment(\.colorScheme) private var colorScheme
     var provider: UsageProvider
     var snapshot: UsageSnapshot?
     var now: Date
@@ -420,7 +422,7 @@ private struct CollapsedProviderView: View {
             if let weeklyWarning {
                 Text("\(cachedPrefix(window: weeklyWarning, updatedAt: snapshot?.updatedAt))7d \(Int(round(weeklyWarning.usedPercent)))%\(WeeklyPace.calculate(window: weeklyWarning, now: now)?.suffix ?? "")")
                     .font(.system(size: 8, weight: .bold, design: .rounded))
-                    .foregroundStyle(WeeklyPace.calculate(window: weeklyWarning, now: now)?.color ?? .secondary)
+                    .foregroundStyle(WeeklyPace.calculate(window: weeklyWarning, now: now)?.status.textColor(in: colorScheme) ?? .secondary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -470,7 +472,7 @@ private struct CollapsedProviderView: View {
     }
 
     private var fableColor: Color {
-        fablePace?.color ?? .secondary
+        fablePace?.status.textColor(in: colorScheme) ?? .secondary
     }
 
     private var displayedUsedPercent: Double? {
@@ -515,11 +517,12 @@ private struct CollapsedProviderView: View {
     }
 
     private var textColor: Color {
-        if usesWeeklyFallback { return primaryPace?.color ?? .secondary }
+        if usesWeeklyFallback { return primaryPace?.status.textColor(in: colorScheme) ?? .secondary }
         guard let used = displayedUsedPercent else {
             return .secondary
         }
-        return used >= 90 ? .red : used >= 70 ? .orange : .primary
+        return used >= 90 ? WeeklyPace.Status.over.textColor(in: colorScheme) :
+            used >= 70 ? WeeklyPace.Status.ahead.textColor(in: colorScheme) : .primary
     }
 
     private var statusColor: Color {
@@ -534,6 +537,7 @@ private struct CollapsedProviderView: View {
 }
 
 private struct UsageMeter: View {
+    @Environment(\.colorScheme) private var colorScheme
     var provider: UsageProvider
     var label: String
     var isWeekly: Bool
@@ -552,7 +556,7 @@ private struct UsageMeter: View {
                     .frame(width: label == "Fable" ? 32 : 20, alignment: .leading)
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule().fill(Color.primary.opacity(0.08))
                         Capsule()
                             .fill(color)
                             .frame(width: geometry.size.width * CGFloat((displayedUsedPercent ?? 0) / 100))
@@ -567,7 +571,7 @@ private struct UsageMeter: View {
                             .font(.system(size: 9, weight: .semibold, design: .rounded))
                     }
                 }
-                    .foregroundStyle(isWeekly ? (pace?.color ?? .secondary) : .primary)
+                    .foregroundStyle(isWeekly ? (pace?.status.textColor(in: colorScheme) ?? .secondary) : .primary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -654,6 +658,19 @@ private struct UsageMeter: View {
             return .orange
         }
         return .green
+    }
+}
+
+private extension WeeklyPace.Status {
+    func textColor(in scheme: ColorScheme) -> Color {
+        switch (self, scheme) {
+        case (.onTrack, .dark): return Color(red: 0.40, green: 0.90, blue: 0.55)
+        case (.ahead, .dark): return Color(red: 1.00, green: 0.73, blue: 0.32)
+        case (.over, .dark): return Color(red: 1.00, green: 0.49, blue: 0.49)
+        case (.onTrack, _): return Color(red: 0.00, green: 0.38, blue: 0.16)
+        case (.ahead, _): return Color(red: 0.55, green: 0.27, blue: 0.00)
+        case (.over, _): return Color(red: 0.72, green: 0.10, blue: 0.12)
+        }
     }
 }
 
