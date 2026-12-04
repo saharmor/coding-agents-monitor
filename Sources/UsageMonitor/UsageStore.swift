@@ -152,16 +152,17 @@ final class UsageStore: ObservableObject {
                     self?.setupMessage = message
                 }
             } catch {
-                // Polling needs only the bridge file, so a settings write that failed (say, a read-only
-                // dotfiles link) still shows usage. The skip reasons mean Claude usage can't work here.
-                let bridge = installer.installRoot.appendingPathComponent("claude-statusline-bridge.mjs").path
+                // Polling needs only the current bridge file, so a settings write that failed (say, a
+                // read-only dotfiles link) still shows usage. The skip reasons mean Claude can't work here.
+                let bridge = installer.installRoot.appendingPathComponent("claude-statusline-bridge.mjs")
                 let skipped = [.nodeUnavailable, .claudeNotFound, .customConfigDirectory]
                     .contains(error as? ClaudeBridgeInstallError)
-                let canPoll = !skipped && FileManager.default.fileExists(atPath: bridge)
+                let current = (try? Data(contentsOf: bridge)).map { $0 == (try? Data(contentsOf: installer.bridgeSourcePath)) } ?? false
+                let canPoll = !skipped && current
                 Task { @MainActor [weak self] in
                     self?.setupMessage = "Claude bridge setup failed: \(error.localizedDescription)"
                     if canPoll {
-                        self?.startClaudeRefresher(bridgePath: bridge)
+                        self?.startClaudeRefresher(bridgePath: bridge.path)
                     } else {
                         self?.claudeRefreshError = error.localizedDescription
                     }
