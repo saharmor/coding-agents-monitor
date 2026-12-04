@@ -23,8 +23,8 @@ chmod +x "$MACOS/$EXECUTABLE_NAME" "$RESOURCES/claude-statusline-bridge.mjs"
 
 cp "$ROOT/scripts/Info.plist" "$CONTENTS/Info.plist"
 
-if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+if ! codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1; then
+  echo "warning: ad-hoc code signing failed, so macOS may refuse to open the app" >&2
 fi
 
 echo "$APP_DIR"
