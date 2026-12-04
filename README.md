@@ -2,8 +2,6 @@
 
 # Coding Agents Monitor
 
-<img width="328" alt="The compact widget showing Claude Code and Codex usage with reset times" src="assets/widget-compact.png" />
-<br>
 <img width="220" alt="The expanded widget with each limit and when it resets" src="assets/widget-expanded.png" />
 
 A tiny always-on-top macOS widget that shows how much of your Claude Code and Codex limits you've used, and when they reset.
