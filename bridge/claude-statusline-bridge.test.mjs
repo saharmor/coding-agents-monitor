@@ -87,11 +87,11 @@ test('status-line writes preserve Fable timestamp and sanitize retained data', (
   }
 });
 
-test('wrapped status lines receive raw stdin and control stdout even on failure', () => {
+test('wrapped status lines receive raw stdin and print only what Claude Code would show', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-status-line-'));
   try {
     const input = '  {"rate_limits": {"five_hour": {"used_percentage": 5}}}\n';
-    assert.equal(runStatusLine(root, input, 'echo X; exit 1'), 'X');
+    assert.equal(runStatusLine(root, input, 'echo X; exit 1'), '');
     assert.equal(runStatusLine(root, input, ':'), '');
     assert.equal(runStatusLine(root, input, 'cat'), input.trimEnd());
     assert.equal(runStatusLine(root, input), 'Claude 5h 95% left');

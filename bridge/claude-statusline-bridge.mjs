@@ -404,7 +404,8 @@ function runExisting(command) {
     timeout: 5000,
     maxBuffer: 1024 * 1024
   });
-  return result.stdout?.trimEnd() ?? '';
+  // Claude Code shows a status line command's output only when it exits 0.
+  return result.status === 0 ? (result.stdout?.trimEnd() ?? '') : '';
 }
 
 function fallbackLine(snapshot) {
