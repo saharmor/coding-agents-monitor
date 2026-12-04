@@ -12,6 +12,22 @@ const fable = (percent = 59) => ({
   kind: 'weekly_scoped', scope: { model: { display_name: 'Fable' } }, percent, resets_at: reset
 });
 
+function runStatusLine(root, input, command) {
+  const code = `
+    import { pathToFileURL } from 'node:url';
+    globalThis.fetch = () => { throw new Error('Unexpected status-line fetch'); };
+    await import(pathToFileURL(process.argv[1]));
+  `;
+  const args = ['--input-type=module', '--eval', code, fileURLToPath(new URL('./claude-statusline-bridge.mjs', import.meta.url))];
+  if (command) args.push('--existing-base64', Buffer.from(command).toString('base64'));
+  const result = spawnSync(process.execPath, args, {
+    input, encoding: 'utf8', timeout: 5000,
+    env: { ...process.env, USAGE_MONITOR_HOME: root, CLAUDE_CREDENTIALS_PATH: path.join(root, 'credentials.json') }
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
 test('keeps Fable separate from all-models and other model quotas', () => {
   const snapshot = snapshotFromOAuthUsage({
     five_hour: { utilization: 4, resets_at: reset },
@@ -56,17 +72,7 @@ test('status-line writes preserve Fable timestamp and sanitize retained data', (
       rate_limits: { five_hour: { used_percentage: 5, resets_at: Date.parse(reset) / 1000 } },
       transcript: 'must not be stored'
     });
-    const code = `
-      import { pathToFileURL } from 'node:url';
-      globalThis.fetch = () => { throw new Error('Unexpected status-line fetch'); };
-      await import(pathToFileURL(process.argv[1]));
-    `;
-    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', code,
-      fileURLToPath(new URL('./claude-statusline-bridge.mjs', import.meta.url))], {
-      input, encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, USAGE_MONITOR_HOME: root, CLAUDE_CREDENTIALS_PATH: path.join(root, 'credentials.json') }
-    });
-    assert.equal(result.status, 0, result.stderr);
+    runStatusLine(root, input);
     const cached = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(cached.fiveHour.usedPercent, 5);
     assert.equal(cached.fableWeekly.usedPercent, 59);
@@ -79,6 +85,17 @@ test('status-line writes preserve Fable timestamp and sanitize retained data', (
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('wrapped status lines receive raw stdin and control stdout even on failure', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-status-line-'));
+  try {
+    const input = '  {"rate_limits": {"five_hour": {"used_percentage": 5}}}\n';
+    assert.equal(runStatusLine(root, input, 'echo X; exit 1'), 'X');
+    assert.equal(runStatusLine(root, input, ':'), '');
+    assert.equal(runStatusLine(root, input, 'cat'), input.trimEnd());
+    assert.equal(runStatusLine(root, input), 'Claude 5h 95% left');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('OAuth refresh writes Fable and clears it when the provider stops reporting it', () => {

@@ -393,15 +393,13 @@ function existingCommand() {
 
 function runExisting(command) {
   if (!command) return null;
-  const result = spawnSync('/bin/zsh', ['-lc', command], {
+  const result = spawnSync('/bin/sh', ['-c', command], {
     input: rawInput,
     encoding: 'utf8',
-    timeout: 1500,
+    timeout: 5000,
     maxBuffer: 1024 * 1024
   });
-  if (result.error || result.status !== 0) return null;
-  const output = result.stdout?.trimEnd();
-  return output && output.length > 0 ? output : null;
+  return result.stdout?.trimEnd() ?? '';
 }
 
 function fallbackLine(snapshot) {
