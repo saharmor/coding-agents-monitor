@@ -53,6 +53,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isMovableByWindowBackground = true
         window.hidesOnDeactivate = false
+        window.allowsToolTipsWhenApplicationIsInactive = true
         window.titleVisibility = .hidden
 
         if let frame = UserDefaults.standard.string(forKey: defaultsKey) {
