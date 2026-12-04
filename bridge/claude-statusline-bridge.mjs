@@ -12,15 +12,6 @@ const printSummary = args.has('--print-summary');
 const debugEnabled = process.env.USAGE_MONITOR_DEBUG === '1';
 let rawInput = '';
 
-const CLAUDE_CODE_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
-const CLAUDE_SCOPES = [
-  'user:profile',
-  'user:inference',
-  'user:sessions:claude_code',
-  'user:mcp_servers',
-  'user:file_upload'
-];
-const TOKEN_URL = 'https://platform.claude.com/v1/oauth/token';
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 5000;
@@ -271,42 +262,14 @@ function readKeychainCredentials() {
     { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 }
   );
   if (result.status !== 0 || !result.stdout.trim()) return null;
-  return {
-    storage: 'keychain',
-    account,
-    service,
-    value: JSON.parse(result.stdout.trim())
-  };
-}
-
-function saveKeychainCredentials(credentialsRecord, credentials) {
-  const payload = JSON.stringify(credentials);
-  const hex = Buffer.from(payload, 'utf8').toString('hex');
-  const result = spawnSync(
-    'security',
-    ['add-generic-password', '-U', '-a', credentialsRecord.account, '-s', credentialsRecord.service, '-X', hex],
-    { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 }
-  );
-  if (result.status !== 0) {
-    throw new Error('Failed to update Claude credentials in Keychain');
-  }
+  return JSON.parse(result.stdout.trim());
 }
 
 function readCredentials() {
   const keychain = readKeychainCredentials();
   if (keychain) return keychain;
 
-  const file = credentialsPath();
-  const data = fs.readFileSync(file, 'utf8');
-  return { storage: 'plaintext', file, value: JSON.parse(data) };
-}
-
-function saveCredentials(credentialsRecord, credentials) {
-  if (credentialsRecord.storage === 'keychain') {
-    saveKeychainCredentials(credentialsRecord, credentials);
-  } else {
-    writeAtomicJSON(credentialsRecord.file, credentials);
-  }
+  return JSON.parse(fs.readFileSync(credentialsPath(), 'utf8'));
 }
 
 function tokenExpiresSoon(expiresAt) {
@@ -338,59 +301,17 @@ async function requestJSON(url, options) {
   }
 }
 
-async function refreshOAuthToken(credentialsRecord) {
-  const credentials = credentialsRecord.value;
-  const oauth = credentials.claudeAiOauth;
-  if (!oauth?.refreshToken) {
-    throw authenticationError();
-  }
-
-  const body = {
-    grant_type: 'refresh_token',
-    refresh_token: oauth.refreshToken,
-    client_id: CLAUDE_CODE_CLIENT_ID,
-    scope: CLAUDE_SCOPES.join(' ')
-  };
-
-  const data = await requestJSON(TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-
-  if (!data?.access_token || !data?.expires_in) {
-    throw new Error('Claude token refresh response was incomplete');
-  }
-
-  oauth.accessToken = data.access_token;
-  oauth.refreshToken = data.refresh_token || oauth.refreshToken;
-  oauth.expiresAt = Date.now() + Number(data.expires_in) * 1000;
-  if (typeof data.scope === 'string') {
-    oauth.scopes = data.scope.split(/\s+/).filter(Boolean);
-  }
-  if (data.organization?.uuid && !credentials.organizationUuid) {
-    credentials.organizationUuid = data.organization.uuid;
-  }
-
-  saveCredentials(credentialsRecord, credentials);
-  return oauth.accessToken;
-}
-
-async function freshAccessToken(forceRefresh = false) {
-  let credentialsRecord;
+function freshAccessToken() {
+  let oauth;
   try {
-    credentialsRecord = readCredentials();
+    oauth = readCredentials()?.claudeAiOauth;
   } catch {
     throw authenticationError();
   }
-  const oauth = credentialsRecord.value.claudeAiOauth;
-  if (!oauth?.accessToken && !oauth?.refreshToken) {
+  if (!oauth?.accessToken || tokenExpiresSoon(oauth.expiresAt)) {
     throw authenticationError();
   }
-  if (!forceRefresh && oauth.accessToken && !tokenExpiresSoon(oauth.expiresAt)) {
-    return oauth.accessToken;
-  }
-  return await refreshOAuthToken(credentialsRecord);
+  return oauth.accessToken;
 }
 
 function authenticationError() {
@@ -399,7 +320,8 @@ function authenticationError() {
   return error;
 }
 
-async function fetchClaudeUsageWithToken(accessToken) {
+async function fetchClaudeUsage() {
+  const accessToken = freshAccessToken();
   return await requestJSON(USAGE_URL, {
     method: 'GET',
     headers: {
@@ -409,17 +331,6 @@ async function fetchClaudeUsageWithToken(accessToken) {
       'anthropic-beta': 'oauth-2025-04-20'
     }
   });
-}
-
-async function fetchClaudeUsage() {
-  let accessToken = await freshAccessToken(false);
-  try {
-    return await fetchClaudeUsageWithToken(accessToken);
-  } catch (error) {
-    if (error.status !== 401) throw error;
-    accessToken = await freshAccessToken(true);
-    return await fetchClaudeUsageWithToken(accessToken);
-  }
 }
 
 export function snapshotFromOAuthUsage(usage) {

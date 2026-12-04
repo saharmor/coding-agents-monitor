@@ -56,9 +56,16 @@ test('status-line writes preserve Fable timestamp and sanitize retained data', (
       rate_limits: { five_hour: { used_percentage: 5, resets_at: Date.parse(reset) / 1000 } },
       transcript: 'must not be stored'
     });
-    const result = spawnSync(process.execPath,
-      [fileURLToPath(new URL('./claude-statusline-bridge.mjs', import.meta.url))],
-      { input, encoding: 'utf8', timeout: 5000, env: { ...process.env, USAGE_MONITOR_HOME: root } });
+    const code = `
+      import { pathToFileURL } from 'node:url';
+      globalThis.fetch = () => { throw new Error('Unexpected status-line fetch'); };
+      await import(pathToFileURL(process.argv[1]));
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', code,
+      fileURLToPath(new URL('./claude-statusline-bridge.mjs', import.meta.url))], {
+      input, encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, USAGE_MONITOR_HOME: root, CLAUDE_CREDENTIALS_PATH: path.join(root, 'credentials.json') }
+    });
     assert.equal(result.status, 0, result.stderr);
     const cached = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(cached.fiveHour.usedPercent, 5);
@@ -105,6 +112,40 @@ test('OAuth refresh writes Fable and clears it when the provider stops reporting
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+for (const [reason, accessToken, expiresIn, expectedRequests] of [
+  ['expired token', 'test-only', -1000, ''],
+  ['expiring token', 'test-only', 60_000, ''],
+  ['missing token', undefined, 3_600_000, ''],
+  ['usage GET rejected', 'test-only', 3_600_000, 'GET https://api.anthropic.com/api/oauth/usage\n']
+]) {
+  test(`${reason} requires sign-in and leaves credentials unchanged`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-auth-test-'));
+    try {
+      const credentials = path.join(root, 'credentials.json');
+      const original = Buffer.from(JSON.stringify({ claudeAiOauth: {
+        accessToken, refreshToken: 'test-refresh', expiresAt: Date.now() + expiresIn
+      } }));
+      fs.writeFileSync(credentials, original, { mode: 0o600 });
+      const code = `
+        import { pathToFileURL } from 'node:url';
+        globalThis.fetch = async (url, options) => {
+          console.log(options.method, url);
+          return { ok: false, status: 401, json: async () => ({}) };
+        };
+        await import(pathToFileURL(process.argv[1]));
+      `;
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', code,
+        fileURLToPath(new URL('./claude-statusline-bridge.mjs', import.meta.url)), '--refresh-only'], {
+        encoding: 'utf8', timeout: 5000,
+        env: { ...process.env, USAGE_MONITOR_HOME: root, CLAUDE_CREDENTIALS_PATH: credentials }
+      });
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout, expectedRequests);
+      assert.deepEqual(fs.readFileSync(credentials), original);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+}
 
 test('background failures have exit codes, leave cache untouched, and keep status-line mode quiet', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-failure-test-'));

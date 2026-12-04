@@ -30,7 +30,7 @@ public enum ClaudeRefreshError: Error, LocalizedError, Equatable, Sendable {
         case .nodeUnavailable: return "Node unavailable - check installation"
         case .launchFailed: return "Claude bridge failed to start"
         case .timedOut: return "refresh timed out - retrying"
-        case .signInRequired: return "sign in to Claude Code"
+        case .signInRequired: return "open Claude Code to sign in or renew"
         case .rateLimited: return "rate limited - cooling down"
         case .unavailable: return "Claude unavailable - retrying"
         case .cacheWriteFailed: return "cannot save Claude usage"
