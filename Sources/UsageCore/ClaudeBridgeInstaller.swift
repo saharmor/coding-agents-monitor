@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 
 public struct ClaudeBridgeInstallResult: Equatable, Sendable {
+    public var changedBridge: Bool
     public var changedSettings: Bool
     public var backupPath: String?
     public var bridgePath: String
@@ -9,6 +10,9 @@ public struct ClaudeBridgeInstallResult: Equatable, Sendable {
 }
 
 public enum ClaudeBridgeInstallError: Error, LocalizedError, Equatable {
+    case nodeUnavailable
+    case claudeNotFound
+    case customConfigDirectory
     case settingsChanged
     case missingBridgeSource(String)
     case invalidSettingsJSON(String)
@@ -16,6 +20,12 @@ public enum ClaudeBridgeInstallError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
+        case .nodeUnavailable:
+            return "Install Node.js 18+ to show Claude usage"
+        case .claudeNotFound:
+            return "Claude Code not found"
+        case .customConfigDirectory:
+            return "Custom CLAUDE_CONFIG_DIR is not supported"
         case .settingsChanged:
             return "Claude settings changed during install; try again"
         case .missingBridgeSource(let path):
@@ -46,8 +56,19 @@ public struct ClaudeBridgeInstaller: Sendable {
         self.now = now
     }
 
-    public func install() throws -> ClaudeBridgeInstallResult {
+    public func install(force: Bool = false, node: URL? = NodeRuntime.findExecutable(),
+                        configDirectory: String? = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"]) throws -> ClaudeBridgeInstallResult {
+        guard node != nil else { throw ClaudeBridgeInstallError.nodeUnavailable }
         let fileManager = FileManager.default
+        let claudeDirectory = settingsPath.deletingLastPathComponent().standardizedFileURL
+        if let configDirectory,
+           URL(fileURLWithPath: (configDirectory as NSString).expandingTildeInPath).standardizedFileURL.path != claudeDirectory.path {
+            throw ClaudeBridgeInstallError.customConfigDirectory
+        }
+        var isDirectory: ObjCBool = false
+        if !force && !(fileManager.fileExists(atPath: claudeDirectory.path, isDirectory: &isDirectory) && isDirectory.boolValue) {
+            throw ClaudeBridgeInstallError.claudeNotFound
+        }
         guard fileManager.fileExists(atPath: bridgeSourcePath.path) else {
             throw ClaudeBridgeInstallError.missingBridgeSource(bridgeSourcePath.path)
         }
@@ -60,7 +81,8 @@ public struct ClaudeBridgeInstaller: Sendable {
 
         let bridgeDestination = installRoot.appendingPathComponent("claude-statusline-bridge.mjs")
         let bridgeData = try Data(contentsOf: bridgeSourcePath)
-        if try dataIfPresent(at: bridgeDestination) != bridgeData {
+        let changedBridge = try dataIfPresent(at: bridgeDestination) != bridgeData
+        if changedBridge {
             try atomicWrite(data: bridgeData, to: bridgeDestination, permissions: 0o755)
         }
 
@@ -69,31 +91,30 @@ public struct ClaudeBridgeInstaller: Sendable {
         var settings = try readSettings(original, at: target)
         let previousStatusLine = settings["statusLine"] as? [String: Any]
         let previousCommand = previousStatusLine?["command"] as? String
-        let bridgeCommand = makeBridgeCommand(bridgePath: bridgeDestination.path, previousCommand: previousCommand)
-
-        var changedSettings = false
-        if previousCommand?.contains("claude-statusline-bridge.mjs") != true {
+        let metadataURL = installRoot.appendingPathComponent("claude-settings-install.json")
+        let hasReceipt = fileManager.fileExists(atPath: metadataURL.path)
+        let changedSettings = !isBridgeCommand(previousCommand, bridgePath: bridgeDestination.path) && (force || !hasReceipt)
+        var backupPath: String?
+        if changedSettings {
+            let bridgeCommand = makeBridgeCommand(bridgePath: bridgeDestination.path, previousCommand: previousCommand)
             var nextStatusLine = previousStatusLine ?? [:]
             nextStatusLine["type"] = "command"
             nextStatusLine["command"] = bridgeCommand
             settings["statusLine"] = nextStatusLine
-            changedSettings = true
-        }
-
-        let metadataURL = installRoot.appendingPathComponent("claude-settings-install.json")
-        let backupPath = changedSettings ? try backupSettings(original, at: target) : nil
-        if changedSettings {
+            backupPath = try backupSettings(original, at: target)
             try writeSettings(settings, to: target, replacing: original)
+            try writeMetadata(
+                metadataURL: metadataURL,
+                bridgePath: bridgeDestination.path,
+                settingsPath: target.path,
+                backupPath: backupPath,
+                previousStatusLine: previousStatusLine,
+                installedCommand: bridgeCommand
+            )
         }
-        try writeMetadata(
-            metadataURL: metadataURL,
-            bridgePath: bridgeDestination.path,
-            settingsPath: target.path,
-            backupPath: backupPath,
-            previousStatusLine: previousStatusLine
-        )
 
         return ClaudeBridgeInstallResult(
+            changedBridge: changedBridge,
             changedSettings: changedSettings,
             backupPath: backupPath,
             bridgePath: bridgeDestination.path,
@@ -114,9 +135,11 @@ public struct ClaudeBridgeInstaller: Sendable {
         bridgePath: String,
         settingsPath: String,
         backupPath: String?,
-        previousStatusLine: [String: Any]?
+        previousStatusLine: [String: Any]?,
+        installedCommand: String
     ) throws {
         var metadata: [String: Any] = [
+            "installedCommand": installedCommand,
             "installedAt": ISO8601DateFormatter().string(from: now()),
             "bridgePath": bridgePath,
             "settingsPath": settingsPath
@@ -133,25 +156,20 @@ public struct ClaudeBridgeInstaller: Sendable {
             withJSONObject: metadata,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
-        try atomicWrite(data: data, to: metadataURL)
+        try atomicWrite(data: data, to: metadataURL, permissions: 0o600)
     }
 
     private func makeBridgeCommand(bridgePath: String, previousCommand: String?) -> String {
         let quotedBridge = shellQuote(bridgePath)
         guard
             let previousCommand,
-            !previousCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            !previousCommand.contains("claude-statusline-bridge.mjs")
+            !previousCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             return "/usr/bin/env node \(quotedBridge)"
         }
 
         let encoded = Data(previousCommand.utf8).base64EncodedString()
         return "/usr/bin/env node \(quotedBridge) --existing-base64 \(shellQuote(encoded))"
-    }
-
-    private func shellQuote(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
     }
 
     private func backupTimestamp() -> String {
@@ -162,6 +180,15 @@ public struct ClaudeBridgeInstaller: Sendable {
         formatter.dateFormat = "yyyyMMddHHmmss"
         return formatter.string(from: now())
     }
+}
+
+private func isBridgeCommand(_ command: String?, bridgePath: String) -> Bool {
+    guard let command else { return false }
+    return command.contains(bridgePath) || command.contains(shellQuote(bridgePath))
+}
+
+private func shellQuote(_ value: String) -> String {
+    "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
 }
 
 private func dataIfPresent(at url: URL) throws -> Data? {

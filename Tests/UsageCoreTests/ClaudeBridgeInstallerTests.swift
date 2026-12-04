@@ -26,7 +26,7 @@ import Testing
         installRoot: installRoot,
         now: { Date(timeIntervalSince1970: 1_782_564_969) }
     )
-    let result = try installer.install()
+    let result = try installer.install(node: root.appendingPathComponent("node"), configDirectory: nil)
 
     #expect(result.changedSettings)
     #expect(try FileManager.default.attributesOfItem(atPath: settingsPath.path)[.posixPermissions] as? Int == 0o640)
@@ -55,7 +55,8 @@ import Testing
 
     let settingsPath = claudeDir.appendingPathComponent("settings.json")
     let bridgeSource = root.appendingPathComponent("bridge.mjs")
-    try #"{"statusLine":{"type":"command","command":"/usr/bin/env node '/tmp/claude-statusline-bridge.mjs'"}}"#
+    let bridge = installRoot.appendingPathComponent("claude-statusline-bridge.mjs")
+    try #"{"statusLine":{"type":"command","command":"/usr/bin/env node '\#(bridge.path)'"}}"#
         .data(using: .utf8)!
         .write(to: settingsPath)
     try "console.log('bridge')\n".data(using: .utf8)!.write(to: bridgeSource)
@@ -65,7 +66,7 @@ import Testing
         bridgeSourcePath: bridgeSource,
         installRoot: installRoot
     )
-    let result = try installer.install()
+    let result = try installer.install(node: root.appendingPathComponent("node"), configDirectory: nil)
 
     #expect(!result.changedSettings)
     #expect(result.backupPath == nil)
@@ -90,7 +91,7 @@ import Testing
 
     let installer = ClaudeBridgeInstaller(settingsPath: settings, bridgeSourcePath: source,
                                          installRoot: root.appendingPathComponent(".usage-monitor"))
-    let result = try installer.install()
+    let result = try installer.install(node: root.appendingPathComponent("node"), configDirectory: nil)
     #expect(try manager.destinationOfSymbolicLink(atPath: settings.path) == target.path)
     #expect(try manager.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int == 0o600)
     let installed = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: target)) as? [String: Any])
@@ -121,7 +122,87 @@ import Testing
         return Date()
     })
 
-    #expect(throws: ClaudeBridgeInstallError.settingsChanged) { try installer.install() }
+    #expect(throws: ClaudeBridgeInstallError.settingsChanged) { try installer.install(node: root.appendingPathComponent("node"), configDirectory: nil) }
     #expect(try Data(contentsOf: settings) == edit)
     #expect(try manager.contentsOfDirectory(atPath: root.path).allSatisfy { !$0.contains(".tmp-") })
+}
+
+@Test func relaunchPreservesTheReceiptAndForceWrapsTheReplacementCommand() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: root) }
+    let claude = root.appendingPathComponent(".claude")
+    try manager.createDirectory(at: claude, withIntermediateDirectories: true)
+    let settings = claude.appendingPathComponent("settings.json")
+    let source = root.appendingPathComponent("bridge.mjs")
+    let node = root.appendingPathComponent("node")
+    try Data(#"{"statusLine":{"type":"command","command":"echo first"}}"#.utf8).write(to: settings)
+    try Data("// bridge".utf8).write(to: source)
+    let installer = ClaudeBridgeInstaller(settingsPath: settings, bridgeSourcePath: source,
+                                         installRoot: root.appendingPathComponent(".usage-monitor"))
+    let first = try installer.install(node: node, configDirectory: nil)
+    let receiptURL = URL(fileURLWithPath: first.metadataPath)
+    let receiptData = try Data(contentsOf: receiptURL)
+    let receipt = try #require(JSONSerialization.jsonObject(with: receiptData) as? [String: Any])
+    let previous = try #require(receipt["previousStatusLine"] as? [String: String])
+    #expect(previous["command"] == "echo first")
+    #expect(receipt["backupPath"] as? String == first.backupPath)
+    #expect(receipt["installedAt"] as? String != nil)
+    let installed = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
+    let statusLine = try #require(installed["statusLine"] as? [String: String])
+    #expect(receipt["installedCommand"] as? String == statusLine["command"])
+    #expect(try manager.attributesOfItem(atPath: first.metadataPath)[.posixPermissions] as? Int == 0o600)
+
+    let second = try installer.install(node: node, configDirectory: nil)
+    #expect(!second.changedSettings && !second.changedBridge)
+    #expect(second.backupPath == nil)
+    #expect(try Data(contentsOf: receiptURL) == receiptData)
+
+    let replacement = Data(#"{ "statusLine": {"type":"command","command":"echo second"} }"#.utf8)
+    try replacement.write(to: settings)
+    let launch = try installer.install(node: node, configDirectory: nil)
+    #expect(!launch.changedSettings)
+    #expect(try Data(contentsOf: settings) == replacement)
+    #expect(try Data(contentsOf: receiptURL) == receiptData)
+
+    let forced = try installer.install(force: true, node: node, configDirectory: nil)
+    #expect(forced.changedSettings)
+    let encoded = Data("echo second".utf8).base64EncodedString()
+    let reinstalled = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
+    let newStatusLine = try #require(reinstalled["statusLine"] as? [String: String])
+    #expect(newStatusLine["command"] == "/usr/bin/env node '\(first.bridgePath)' --existing-base64 '\(encoded)'")
+    let newReceipt = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: receiptURL)) as? [String: Any])
+    #expect((newReceipt["previousStatusLine"] as? [String: String])?["command"] == "echo second")
+    #expect(try Data(contentsOf: URL(fileURLWithPath: #require(forced.backupPath))) == replacement)
+}
+
+@Test func setupChecksNodeAndClaudeDirectoryBeforeWritingFiles() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: root) }
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    let claude = root.appendingPathComponent(".claude")
+    let settings = claude.appendingPathComponent("settings.json")
+    let source = root.appendingPathComponent("bridge.mjs")
+    let node = root.appendingPathComponent("node")
+    try Data("// bridge".utf8).write(to: source)
+    let installer = ClaudeBridgeInstaller(settingsPath: settings, bridgeSourcePath: source,
+                                         installRoot: root.appendingPathComponent(".usage-monitor"))
+    for force in [false, true] {
+        #expect(throws: ClaudeBridgeInstallError.nodeUnavailable) {
+            try installer.install(force: force, node: nil, configDirectory: nil)
+        }
+        #expect(throws: ClaudeBridgeInstallError.customConfigDirectory) {
+            try installer.install(force: force, node: node, configDirectory: root.appendingPathComponent("custom").path)
+        }
+    }
+    #expect(throws: ClaudeBridgeInstallError.claudeNotFound) {
+        try installer.install(node: node, configDirectory: nil)
+    }
+    #expect(!manager.fileExists(atPath: claude.path))
+    #expect(!manager.fileExists(atPath: installer.installRoot.path))
+
+    let result = try installer.install(force: true, node: node, configDirectory: claude.path)
+    #expect(result.changedSettings)
+    #expect(try manager.attributesOfItem(atPath: settings.path)[.posixPermissions] as? Int == 0o600)
 }

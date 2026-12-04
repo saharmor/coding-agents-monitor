@@ -116,11 +116,13 @@ final class UsageStore: ObservableObject {
 
     func installBridgeOnlyAndExit() {
         do {
-            let result = try makeInstaller().install()
-            if case .failure(let error) = ClaudeBridgeRunner.refresh(bridgePath: result.bridgePath) {
-                print("Claude usage refresh: \(error.localizedDescription)")
+            let result = try makeInstaller().install(force: true)
+            print(result.changedBridge ? "Installed Claude bridge at \(result.bridgePath)" : "Claude bridge already current at \(result.bridgePath)")
+            if result.changedSettings {
+                print("Installed the Claude status line and wrote \(result.metadataPath)")
+            } else {
+                print("Claude status line already installed")
             }
-            print("Claude bridge installed at \(result.bridgePath)")
             if let backupPath = result.backupPath {
                 print("Settings backup: \(backupPath)")
             }
@@ -137,13 +139,14 @@ final class UsageStore: ObservableObject {
             installer = try makeInstaller()
         } catch {
             setupMessage = "Claude bridge setup failed"
+            claudeRefreshError = error.localizedDescription
             return
         }
 
         DispatchQueue.global(qos: .utility).async {
             do {
                 let result = try installer.install()
-                let message = result.changedSettings ? "Claude bridge installed" : "Claude bridge already installed"
+                let message = result.changedSettings ? "Claude bridge installed" : "Claude bridge ready"
                 Task { @MainActor [weak self] in
                     self?.claudeUsageRefresher.start(bridgePath: result.bridgePath) { [weak self] result in
                         Task { @MainActor in
@@ -159,6 +162,7 @@ final class UsageStore: ObservableObject {
             } catch {
                 Task { @MainActor [weak self] in
                     self?.setupMessage = "Claude bridge setup failed"
+                    self?.claudeRefreshError = error.localizedDescription
                 }
             }
         }
