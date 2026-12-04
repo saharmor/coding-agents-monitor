@@ -107,7 +107,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
 
     private func moveToVisibleScreenIfNeeded() {
         let frame = window.frame
-        guard !NSScreen.screens.contains(where: { NSIntersectsRect($0.visibleFrame, frame) }),
+        guard !NSScreen.screens.contains(where: { NSIntersectsRect($0.frame, frame) }),
               let screen = NSScreen.main else { return }
         let visible = screen.visibleFrame
         window.setFrameOrigin(NSPoint(
