@@ -89,6 +89,14 @@ func accountReaderCompletesOnFailures(_ mode: String) async {
     #expect(Date().timeIntervalSince(start) < 2)
 }
 
+@Test func accountReaderSurvivesExitAfterInitialize() async {
+    let reader = fixtureReader("exit-after-initialize")
+    let result = await withCheckedContinuation { continuation in
+        reader.read { continuation.resume(returning: $0) }
+    }
+    #expect(throws: CodexAccountError.requestFailed) { try result.get() }
+}
+
 @Test func accountReaderCancellationCompletes() async {
     let reader = fixtureReader("timeout")
     let result = await withCheckedContinuation { continuation in

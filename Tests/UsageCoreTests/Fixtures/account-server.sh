@@ -5,6 +5,12 @@ if [ "$1" = "timeout" ]; then
     IFS= read -r blocked
     exit 0
 fi
+if [ "$1" = "exit-after-initialize" ]; then
+    # Close the read end before the reply can trigger the parent's next write.
+    exec 0<&-
+    printf '%s\n' '{"id":0,"result":{}}'
+    exit 0
+fi
 printf '%s\n' '{"id":0,"result":{}}'
 IFS= read -r initialized
 IFS= read -r request

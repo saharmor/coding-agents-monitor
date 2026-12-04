@@ -58,6 +58,7 @@ public final class CodexAccountReader: @unchecked Sendable {
         receivedBytes = 0
         let task = Process()
         let stdin = Pipe()
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let stdout = Pipe()
         input = stdin
         output = stdout
