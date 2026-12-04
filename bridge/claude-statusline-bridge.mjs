@@ -73,7 +73,7 @@ export async function scheduledRefresh(fetchUsage, root = usageMonitorRoot(), no
       ? CAUTIOUS_INTERVAL_MS : POLL_INTERVAL_MS;
     const lastAttemptAt = Number.isFinite(previous.lastAttemptAt) ? previous.lastAttemptAt : previous.nextAllowedAt - interval;
     if (Number.isFinite(previous.nextAllowedAt) && previous.nextAllowedAt > now() &&
-        (!manual || ![0, 2].includes(previous.failureCode) || now() - lastAttemptAt < 60_000)) {
+        (!manual || !(previous.failureCode === 0 || previous.localAuthFailure === true) || now() - lastAttemptAt < 60_000)) {
       return { failureCode: [2, 3, 5, 6].includes(previous.failureCode) ? previous.failureCode : manual ? 7 : 0, snapshot: null };
     }
     const failures = Number.isInteger(previous.failures) ? Math.min(6, Math.max(0, previous.failures)) : 0;
@@ -90,7 +90,7 @@ export async function scheduledRefresh(fetchUsage, root = usageMonitorRoot(), no
       const failureCode = ['EACCES', 'EPERM', 'ENOSPC', 'EROFS'].includes(error.code) ? 6 : refreshFailureCode(error);
       // An expired token is the normal state while Claude Code sits idle. No request was made, so keep the usual cadence.
       if (error.local) {
-        writeAtomicJSON(stateFile, { nextAllowedAt: now() + interval, failures, failureCode, rateLimitedAt, lastAttemptAt: attemptStartedAt });
+        writeAtomicJSON(stateFile, { nextAllowedAt: now() + interval, failures, failureCode, rateLimitedAt, lastAttemptAt: attemptStartedAt, localAuthFailure: true });
         return { failureCode, snapshot: null };
       }
       const base = failureCode === 3 ? CAUTIOUS_INTERVAL_MS : interval;

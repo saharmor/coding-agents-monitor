@@ -372,8 +372,16 @@ test('an expired token keeps the normal cadence and a manual refresh retries aft
       assert.equal(state.failures, 0);
       time += 300_000;
     }
+    const rejected = async () => { throw Object.assign(new Error('rejected'), { status: 401 }); };
+    assert.equal((await scheduledRefresh(rejected, root, () => time)).failureCode, 2);
+    time += 60_000;
+    let called = false;
+    assert.equal((await scheduledRefresh(async () => { called = true; }, root, () => time, true)).failureCode, 2);
+    assert.equal(called, false);
+    time += 240_000;
+    assert.equal((await scheduledRefresh(request, root, () => time)).failureCode, 2);
     renewed = true;
-    time -= 240_000;
+    time += 60_000;
     assert.equal((await scheduledRefresh(request, root, () => time, true)).snapshot.fiveHour.usedPercent, 7);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
