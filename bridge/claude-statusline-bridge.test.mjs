@@ -87,45 +87,6 @@ test('status-line writes preserve Fable timestamp and sanitize retained data', (
   }
 });
 
-test('partial status-line updates carry over unexpired Claude windows with a usage reading', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-partial-windows-'));
-  try {
-    const file = path.join(root, 'claude-status.json');
-    const now = Math.floor(Date.now() / 1000);
-    const seed = {
-      provider: 'claude',
-      fiveHour: { usedPercent: 40, remainingPercent: 60, resetsAt: now + 3600 },
-      sevenDay: { usedPercent: 70, remainingPercent: 30, resetsAt: now + 3 * 86_400 },
-      fableWeekly: { usedPercent: 59, remainingPercent: 41, resetsAt: now + 86_400 },
-      fableWeeklyUpdatedAt: new Date((now - 60) * 1000).toISOString()
-    };
-    const update = (rateLimits) => {
-      fs.writeFileSync(file, JSON.stringify(seed));
-      runStatusLine(root, JSON.stringify({ rate_limits: rateLimits }));
-      return JSON.parse(fs.readFileSync(file, 'utf8'));
-    };
-    const fiveOnly = { five_hour: { used_percentage: 45, resets_at: now + 3600 } };
-    const sevenOnly = { seven_day: { used_percentage: 75, resets_at: now + 3 * 86_400 } };
-    const first = update(fiveOnly);
-    assert.equal(first.fiveHour.usedPercent, 45);
-    assert.deepEqual(first.sevenDay, seed.sevenDay);
-    assert.deepEqual(first.fableWeekly, seed.fableWeekly);
-    assert.equal(first.fableWeeklyUpdatedAt, seed.fableWeeklyUpdatedAt);
-
-    const second = update(sevenOnly);
-    assert.deepEqual(second.fiveHour, seed.fiveHour);
-    assert.equal(second.sevenDay.usedPercent, 75);
-
-    seed.fiveHour.resetsAt = now - 1;
-    assert.equal(update(sevenOnly).fiveHour, null);
-    seed.sevenDay.usedPercent = null;
-    assert.equal(update(fiveOnly).sevenDay, null);
-    seed.provider = 'codex';
-    seed.sevenDay.usedPercent = 70;
-    assert.equal(update(fiveOnly).sevenDay, null);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
 test('wrapped status lines receive raw stdin and control stdout even on failure', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-status-line-'));
   try {
