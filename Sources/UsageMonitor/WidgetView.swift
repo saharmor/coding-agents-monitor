@@ -486,10 +486,7 @@ private struct CollapsedProviderView: View {
     }
 
     private var resetText: String? {
-        guard
-            displayedUsedPercent != nil,
-            let resetsAt = primaryWindow?.resetsAt
-        else {
+        guard let resetsAt = primaryWindow?.resetsAt else {
             return nil
         }
 
