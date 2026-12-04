@@ -148,21 +148,35 @@ final class UsageStore: ObservableObject {
                 let result = try installer.install()
                 let message = result.changedSettings ? "Claude bridge installed" : "Claude bridge ready"
                 Task { @MainActor [weak self] in
-                    self?.claudeUsageRefresher.start(bridgePath: result.bridgePath) { [weak self] result in
-                        Task { @MainActor in
-                            switch result {
-                            case .success: self?.claudeRefreshError = nil
-                            case .failure(.deferred): break
-                            case .failure(let error): self?.claudeRefreshError = error.localizedDescription
-                            }
-                        }
-                    }
+                    self?.startClaudeRefresher(bridgePath: result.bridgePath)
                     self?.setupMessage = message
                 }
             } catch {
+                // Polling needs only the bridge file, so a settings write that failed (say, a read-only
+                // dotfiles link) still shows usage. The skip reasons mean Claude usage can't work here.
+                let bridge = installer.installRoot.appendingPathComponent("claude-statusline-bridge.mjs").path
+                let skipped = [.nodeUnavailable, .claudeNotFound, .customConfigDirectory]
+                    .contains(error as? ClaudeBridgeInstallError)
+                let canPoll = !skipped && FileManager.default.fileExists(atPath: bridge)
                 Task { @MainActor [weak self] in
-                    self?.setupMessage = "Claude bridge setup failed"
-                    self?.claudeRefreshError = error.localizedDescription
+                    self?.setupMessage = "Claude bridge setup failed: \(error.localizedDescription)"
+                    if canPoll {
+                        self?.startClaudeRefresher(bridgePath: bridge)
+                    } else {
+                        self?.claudeRefreshError = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
+    private func startClaudeRefresher(bridgePath: String) {
+        claudeUsageRefresher.start(bridgePath: bridgePath) { [weak self] result in
+            Task { @MainActor in
+                switch result {
+                case .success: self?.claudeRefreshError = nil
+                case .failure(.deferred): break
+                case .failure(let error): self?.claudeRefreshError = error.localizedDescription
                 }
             }
         }
