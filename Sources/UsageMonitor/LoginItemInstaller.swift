@@ -2,46 +2,44 @@ import Foundation
 
 enum LoginItemInstaller {
     private static let label = "com.saharmor.coding-agents-monitor"
+    private static let registeredKey = "loginItemRegistered"
 
     static var plistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(label).plist")
     }
 
-    static func installForCurrentApp() {
-        guard let appURL = currentAppBundleURL() else {
-            return
-        }
+    static func installForCurrentApp(appURL: URL? = currentAppBundleURL(), plistURL: URL = Self.plistURL,
+                                     defaults: UserDefaults = .standard) {
+        guard let appURL else { return }
 
         do {
-            let plistURL = Self.plistURL
-            try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let payload = try plistData(appURL: appURL)
-
-            if let existing = try? Data(contentsOf: plistURL), existing == payload {
-                return
-            }
-
-            let temporary = plistURL.deletingLastPathComponent()
-                .appendingPathComponent(".\(plistURL.lastPathComponent).tmp-\(UUID().uuidString)")
-            try payload.write(to: temporary, options: [.atomic])
+            let registered = defaults.bool(forKey: registeredKey)
+            var plist: [String: Any]
             if FileManager.default.fileExists(atPath: plistURL.path) {
-                try FileManager.default.removeItem(at: plistURL)
+                let data = try Data(contentsOf: plistURL)
+                guard let existing = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                      let arguments = existing["ProgramArguments"] as? [String],
+                      arguments.count == 2, arguments[0] == "/usr/bin/open", arguments[1].hasPrefix("/") else { return }
+                if arguments[1] == appURL.path {
+                    // Adopt a registration written by an earlier version.
+                    if !registered { defaults.set(true, forKey: registeredKey) }
+                    return
+                }
+                plist = existing
+            } else {
+                guard !registered else { return }
+                try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                plist = ["Label": label, "RunAtLoad": true, "KeepAlive": false]
             }
-            try FileManager.default.moveItem(at: temporary, to: plistURL)
+
+            plist["ProgramArguments"] = ["/usr/bin/open", appURL.path]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: plistURL, options: .atomic)
+            defaults.set(true, forKey: registeredKey)
         } catch {
             // Login launch is a convenience; the widget should still run if setup fails.
         }
-    }
-
-    private static func plistData(appURL: URL) throws -> Data {
-        let plist: [String: Any] = [
-            "Label": label,
-            "ProgramArguments": ["/usr/bin/open", appURL.path],
-            "RunAtLoad": true,
-            "KeepAlive": false
-        ]
-        return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     }
 
     static func currentAppBundleURL() -> URL? {
