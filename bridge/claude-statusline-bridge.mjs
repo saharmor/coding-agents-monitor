@@ -363,20 +363,29 @@ export function snapshotFromStatusLine(input) {
   };
 }
 
-function preserveCachedFable(snapshot) {
-  if (snapshot.fableWeekly) return snapshot;
+function preserveCachedWindows(snapshot) {
+  if (snapshot.fiveHour && snapshot.sevenDay && snapshot.fableWeekly) return snapshot;
   try {
     const cached = JSON.parse(fs.readFileSync(path.join(usageMonitorRoot(), 'claude-status.json'), 'utf8'));
-    const raw = cached.provider === 'claude' ? cached.fableWeekly : null;
-    const window = normalizeOAuthWindow({ utilization: raw?.usedPercent, resets_at: raw?.resetsAt });
-    const timestamp = Date.parse(cached.fableWeeklyUpdatedAt);
-    // Status-line input may omit model quotas. Keep the sample, not a new timestamp.
-    if (window?.usedPercent != null && Number.isFinite(timestamp) && timestamp <= Date.now()) {
-      snapshot.fableWeekly = window;
-      snapshot.fableWeeklyUpdatedAt = new Date(timestamp).toISOString();
+    if (cached.provider !== 'claude') return snapshot;
+    const now = Date.now();
+    for (const key of ['fiveHour', 'sevenDay', 'fableWeekly']) {
+      if (snapshot[key]) continue;
+      const raw = cached[key];
+      const window = normalizeOAuthWindow({ utilization: raw?.usedPercent, resets_at: raw?.resetsAt });
+      if (window?.usedPercent == null) continue;
+      if (key === 'fableWeekly') {
+        const timestamp = Date.parse(cached.fableWeeklyUpdatedAt);
+        if (Number.isFinite(timestamp) && timestamp <= now) {
+          snapshot.fableWeekly = window;
+          snapshot.fableWeeklyUpdatedAt = new Date(timestamp).toISOString();
+        }
+      } else if (finiteNumber(raw.resetsAt) > now / 1000) {
+        snapshot[key] = window;
+      }
     }
   } catch {
-    // No usable cached model quota yet.
+    // No usable cached quotas yet.
   }
   return snapshot;
 }
@@ -439,7 +448,7 @@ async function main() {
   // Status-line callbacks are passive: no API requests on every terminal update.
   if (usesStatusLine) {
     try {
-      if (usesStatusLine) snapshot = preserveCachedFable(snapshot);
+      snapshot = preserveCachedWindows(snapshot);
       writeSnapshot(snapshot);
     } catch (error) {
       debugError('snapshot-write', error);
