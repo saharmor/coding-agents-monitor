@@ -2,82 +2,93 @@
 
 # Coding Agents Monitor
 
-<img height="118" alt="image" src="https://github.com/user-attachments/assets/1d6aae87-6a07-4fbd-84c4-29b6b0dcc1b5" />
+<img height="118" alt="The compact widget showing Claude and Codex usage with reset countdowns" src="https://github.com/user-attachments/assets/1d6aae87-6a07-4fbd-84c4-29b6b0dcc1b5" />
 
-
-
-A tiny always-on-top macOS widget for keeping an eye on Claude Code and Codex usage before you run out mid-flow.
-
-**Privacy Note**: Codex account limits are fetched through your installed Codex CLI and its existing login. Claude uses its local bridge. Prompts, transcripts, OAuth tokens, and raw provider API responses are not stored by the widget.
+A tiny always-on-top macOS widget that shows how much of your Claude Code and Codex usage limits you have used, and when they reset, so you don't run out mid-flow.
 
 <p>
 <a href="https://www.linkedin.com/in/sahar-mor/" target="_blank"><img src="https://img.shields.io/badge/LinkedIn-Connect-blue" alt="LinkedIn"></a>
-<a href="https://x.com/theaievangelist" target="_blank"><img src="https://img.shields.io/twitter/follow/:theaievangelist" alt="X"></a>
-<a href="http://aitidbits.ai/" target="_blank"><img src="https://github.com/saharmor/saharmor.github.io/blob/main/images/ai%20tidbits%20logo.png?raw=true" alt="Stay updated on AI" width="20" height="20" style="vertical-align: middle;"> Stay updated on AI</a>
+<a href="https://x.com/theaievangelist" target="_blank"><img src="https://img.shields.io/twitter/follow/theaievangelist" alt="X"></a>
+<a href="http://aitidbits.ai/" target="_blank"><img src="https://github.com/saharmor/saharmor.github.io/blob/main/images/ai%20tidbits%20logo.png?raw=true" alt="Stay updated on AI" width="20" height="20" style="vertical-align: middle"> Stay updated on AI</a>
 </p>
 
 </div>
 
-## Features
+## What it shows
 
-- **Claude first**: Claude Code appears first because it is usually the daily driver.
-- **Usage at a glance**: See consumed 5-hour usage and its reset time, falling back to the 7-day limit when no 5-hour limit is reported.
-- **Fable weekly at a glance**: Claude's compact reading includes Fable weekly usage in parentheses, for example `4%(59%) 2h`. The time remains the main window's reset countdown. Fable gets its own row in the expanded weekly view and its own freshness timestamp; stale model readings show `--`, never a guessed zero.
-- **Weekly pace**: Claude, Fable, and Codex weekly percentages compare usage against the fraction of the seven-day window that has elapsed, calculated from each limit's reset time. Green means at or below pace; orange means up to one day's allowance (100/7, about 14.3 percentage points) ahead; red means further ahead. `27% (+13)` means about 13 percentage points over the elapsed-week allowance, not 13% over the total quota. Green readings also show the difference: `24% (-26)` halfway through the week means 26 points below pace, and `(0)` means exactly on pace. Five-hour meters keep their absolute usage thresholds. Missing/expired reset times have no pace color or difference, and cached readings retain `~`.
-- **Weekly limit warnings**: The compact view adds a `7d` reading when usage is ahead of weekly pace or above 80%, colored by pace. Weekly-only accounts already display that quota, so it is not duplicated. Fable remains in parentheses, for example `(27% +13)` or `(24% -26)`. The pill widens for signed pace labels without adding height or API polling.
-- **Weekly view on demand**: Click the calendar button to expand the less-important 7-day windows.
-- **Fresh Codex account limits**: A quota-only account request runs on launch, once per minute, on wake, and when expanding the widget (throttled to at most once every 10 seconds).
-- **Claude cache fallback**: The tiny Claude cache file is checked every 15 seconds, and only parsed if its size or modified time changed.
-- **Actual Claude refresh**: Claude usage is normally refreshed every five minutes. After a rate limit, polling stays at 15-minute intervals for 24 hours after the last 429, even after a successful check. Node is discovered independently of your shell, including nvm installations, so Finder/login launches work too. Wake and reopen events respect the retry schedule. Status-line callbacks only contribute supplied usage; they never make API requests.
-- **Refresh on demand**: The expanded view's refresh arrow checks both providers. For Claude it skips the normal polling interval, but never an active error/server cooldown or the one-minute minimum between requests. A result popover reports success or why the check was deferred. The reset countdown stays visible; hover over it for the last-checked age and timestamp. `~` marks cached usage.
-- **Resets without chat activity**: Codex account resets are detected without waiting for a new conversation or reading session history. A known reset also schedules a refresh near its deadline.
-- **Lightweight clock tick**: Reset labels update every 30 seconds without rereading token logs.
-- **Launches at login**: The app registers a small LaunchAgent so the widget comes back after restart/login.
-- **Honest stale states**: Claude readings older than two minutes are marked `~` for cached, with their age and any refresh error in the reset text's tooltip. Cached percentages are retained for at most 30 minutes and never beyond a known reset; a known future reset remains visible even when the percentage expires. Codex percentages still expire after two minutes. Claude checks share an on-disk lock and cooldown across app instances and restarts. A 429 waits at least 15 minutes, doubling on repeated failures up to one hour; a longer server `Retry-After` is always honored. Other Claude failures also back off up to one hour. Codex retries back off up to five minutes. Cooldowns never change cache timestamps. Codex checks time out after 15 seconds and Claude bridge runs after 30 seconds.
+- **The compact pill**: Claude Code first, then Codex. Each shows how much of its 5-hour limit you have used and when it resets, for example `4%(59%) 2h`. The number in parentheses is Claude's Fable weekly usage. Accounts with only a weekly limit show that instead.
+- **Weekly pace**: weekly usage is compared with how much of the week has passed. `27% (+13)` means 13 percentage points ahead of an even pace, `24% (-26)` means 26 points behind it. Green is at or below pace, orange is up to one day's allowance ahead, red is further ahead. The compact pill adds a `7d` reading when you are ahead of pace or above 80%.
+- **The expanded view**: click the pill to see both windows and their resets. The calendar button shows the weekly limits, the arrow refreshes now, the minus shrinks it back to the pill, the eye hides it for an hour, and the cross quits it.
+- **Honest readings**: `~` marks a cached reading. Hover over a reset time for when it was last checked and any error. A reading is never shown past its reset, and a missing value shows `--`, never a guessed zero.
 
 ## Quick Start
 
+You need:
+
+- macOS 13 or newer, and a Swift 6 toolchain to build it: Xcode 16, or its Command Line Tools (`xcode-select --install`). Check with `swift --version`.
+- For Claude: Claude Code signed in with a Claude.ai account, and Node.js 18 or newer.
+- For Codex: the Codex CLI signed in with ChatGPT.
+
+Either provider is optional. The widget shows whichever ones it finds.
+
 ```bash
-git clone https://github.com/saharmor/Coding-Agents-Monitor.git
-cd Coding-Agents-Monitor
+git clone https://github.com/saharmor/coding-agents-monitor.git
+cd coding-agents-monitor
 swift test
 scripts/build_app.sh
 open "outputs/Usage Monitor.app"
 ```
 
-The widget stays above other windows, can be dragged around, and remembers its position locally.
-When launched from the `.app`, it also registers itself to open at login.
+The build is called `Usage Monitor.app`, which is the name you will see in Activity Monitor and Login Items. Drag the widget anywhere and it remembers its position. If you lose it, `./run_monitor.sh` brings it back.
 
-To show it again, run `./run_monitor.sh` from the repository directory. This cancels an active snooze and brings back the existing widget without starting another copy.
+### What it changes on your Mac
 
-## How It Works
+This is everything the widget touches:
 
-- **Codex**: Opens a short-lived `codex app-server` connection and calls [`account/rateLimits/read`](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt). It selects the `codex` bucket by ID and maps windows by duration. Each request exits afterward; no model turn is created and no session tree is scanned. Old logs cannot overwrite an account reset.
-- **Claude Code**: Installs a status-line bridge at `~/.usage-monitor/claude-statusline-bridge.mjs`, which writes sanitized usage data to `~/.usage-monitor/claude-status.json`.
-- **Actual usage refresh**: On launch and then every five minutes (15 minutes after a recent rate limit), the app asks the bridge to refresh Claude usage from Claude Code's OAuth usage endpoint, subject to its shared cooldown. All Claude windows come from one response, not one request per row. These are conservative client intervals, not a guarantee of the provider's available request allowance.
-- **Missed-event recovery**: Claude's cache is checked on the next 15-second check if macOS drops an event. Codex refreshes directly from its account service, including usage from other sessions or devices, as reported by the service.
-- **No transcript storage**: The app stores only usage percentages, reset timestamps, context token counts, and update times.
+- **Claude Code's status line.** If `~/.claude` exists and Node is installed, it wraps `statusLine.command` in `~/.claude/settings.json`, so Claude Code hands it fresh usage as you work. Your existing status line keeps running and its output is shown unchanged. If you had none, Claude Code shows a short `Claude 5h 92% left` line. A backup named `settings.json.backup-usage-monitor-<time>` is saved first, and the file is rewritten with its keys sorted. If you later remove the hook, it stays removed.
+- **`~/.usage-monitor/`**: the bridge script, the latest usage numbers, the refresh schedule, and a receipt that uninstall uses. Only your user can read it.
+- **A login item** at `~/Library/LaunchAgents/com.saharmor.coding-agents-monitor.plist`, so the widget opens when you log in. Delete the file to opt out and it stays deleted.
+- **Claude Code's sign-in.** Every five minutes it reads Claude Code's token from the Keychain item `Claude Code-credentials` (or `~/.claude/.credentials.json`) and asks Anthropic's usage endpoint for your limits. It never refreshes, copies or writes the token. When the token has expired, it waits until Claude Code renews it.
+- **The Codex CLI.** Once a minute it starts `codex app-server` for a moment and asks for your rate limits. No model turn runs and no session files are read.
+- **Preferences** (window position, snooze) in the `local.usage-monitor.widget` defaults domain.
 
-## Requirements
+It stores no prompts, transcripts, tokens or raw API responses, and talks to nothing except Anthropic's usage endpoint and your local Codex CLI.
 
-- macOS 13 or newer
-- Swift toolchain or Xcode Command Line Tools
-- Node.js installed via nvm, Homebrew, `~/.local/bin`, or on PATH. Set `USAGE_MONITOR_NODE_PATH` to an executable path for a custom installation; no shell configuration is loaded by the widget.
-- Claude Code already logged in with Claude.ai if Claude usage should appear immediately
-- Codex CLI installed and signed in with ChatGPT. PATH, Homebrew, `~/.local/bin`, nvm installations, and the standard Codex app bundle are checked. Set `USAGE_MONITOR_CODEX_PATH` to an executable path for a custom installation.
-
-## Install Claude Bridge Only
-
-The app installs or updates the Claude Code bridge on launch. To install it without opening the widget:
+## Update
 
 ```bash
+pkill -x UsageMonitor
+git pull
 scripts/build_app.sh
-"outputs/Usage Monitor.app/Contents/MacOS/UsageMonitor" --install-bridge-only
+open "outputs/Usage Monitor.app"
 ```
 
-The installer updates `~/.claude/settings.json` and backs up any previous settings file before changing it. If a previous Claude Code `statusLine.command` exists, the bridge wraps and preserves it.
+## Uninstall
 
-## Development Checks
+```bash
+"outputs/Usage Monitor.app/Contents/MacOS/UsageMonitor" --uninstall
+```
+
+It quits the widget, puts your previous Claude Code status line back (only if the hook is still the widget's, and keeping any other settings you changed since), and removes the login item, `~/.usage-monitor` and its preferences. Then delete the cloned folder.
+
+## Troubleshooting
+
+- **"Node unavailable" or "Codex CLI unavailable" after a restart.** The login launch doesn't load your shell's configuration. The widget checks Homebrew, nvm, the Codex app and `~/.local/bin`. If you installed Node or Codex another way (Volta, mise, asdf, fnm), link it into `~/.local/bin`:
+  ```bash
+  mkdir -p ~/.local/bin
+  ln -s "$(command -v node)" ~/.local/bin/node
+  ln -s "$(command -v codex)" ~/.local/bin/codex
+  ```
+  `USAGE_MONITOR_NODE_PATH` and `USAGE_MONITOR_CODEX_PATH` also work, but only when you start the widget from a shell.
+- **"open Claude Code to sign in or renew".** Claude Code's token is missing or has expired. Using Claude Code renews it, and the widget picks it up at its next check.
+- **A custom `CLAUDE_CONFIG_DIR`.** Only the default `~/.claude` profile is supported. With a custom one set, the widget leaves your settings alone.
+
+## How it works
+
+- **Codex**: a short-lived `codex app-server` connection calls [`account/rateLimits/read`](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt), picks the `codex` bucket and maps windows by duration. It runs on launch, once a minute, on wake, when you expand the widget, and near a known reset. Checks time out after 15 seconds and back off up to five minutes after failures. Readings expire after two minutes.
+- **Claude Code**: usage arrives two ways. While Claude Code runs, its status line hands the bridge the latest limits with no network request. On launch and every five minutes, the app also asks Anthropic's usage endpoint, with one request covering every window. After a rate limit it waits at least 15 minutes and stays at 15-minute checks for 24 hours. A server's `Retry-After` is always honored, other failures back off up to an hour, and a shared lock keeps app instances from doubling up. The refresh arrow can check sooner, but never during a cooldown and never twice within a minute. Readings older than two minutes are marked `~` and kept for up to 30 minutes, never past a reset.
+
+## Development
 
 ```bash
 swift test
@@ -87,32 +98,34 @@ bash -n scripts/build_app.sh
 "outputs/Usage Monitor.app/Contents/MacOS/UsageMonitor" --check-codex-usage
 ```
 
+`--install-bridge-only` installs or re-adds the Claude Code status line without opening the widget.
+
 ## Coding Agent Prompt
 
-Copy-paste this prompt into Claude Code, Codex, Cursor, or any coding agent to install the monitor end-to-end on a Mac:
+Paste this into Claude Code, Codex, Cursor or any coding agent to install the monitor on a Mac:
 
 ```text
-You are installing Coding Agents Monitor from a freshly cloned repository on macOS.
-
-Goal: build, install, launch, and verify the native floating widget for Claude Code and Codex usage. Do not ask the user for choices unless a required prerequisite is missing or a macOS security prompt requires the user's manual approval.
+Install Coding Agents Monitor (https://github.com/saharmor/coding-agents-monitor) on this Mac, build it from source, launch it and verify it.
 
 Steps:
-1. Confirm the machine is macOS and that `swift`, `node`, and Codex CLI are available. Codex must already be logged in with ChatGPT. Do not install package managers. If a prerequisite is missing, report the exact prerequisite.
-2. From the repository root, run `swift test`.
-3. Run `node --check bridge/claude-statusline-bridge.mjs`.
-4. Run `bash -n scripts/build_app.sh`.
-5. Run `scripts/build_app.sh`.
-6. Run `"outputs/Usage Monitor.app/Contents/MacOS/UsageMonitor" --install-bridge-only` to install or update the Claude Code status-line bridge. This may write `~/.usage-monitor/claude-statusline-bridge.mjs`, `~/.usage-monitor/claude-status.json`, and `~/.claude/settings.json`; preserve backups created by the installer.
-7. Launch the widget with `open "outputs/Usage Monitor.app"`.
-8. Run `"outputs/Usage Monitor.app/Contents/MacOS/UsageMonitor" --check-codex-usage` to verify a live Codex account reading (sanitized usage fields only). Verify the running widget shows Claude above Codex, provider logos, and consumed usage with reset times. A weekly-only account must show `7d`. Wait for a minute to verify an automatic account refresh without creating a chat. If GUI inspection is unavailable, report that limit and verify the diagnostic command and Claude cache instead.
-9. Leave the widget running in compact mode. Summarize the installed bridge path, app path, and verification results.
+1. Confirm this is macOS 13 or newer and that `swift --version` reports Swift 6 or newer. If Swift is missing or older, stop and tell me to install Xcode 16 or its Command Line Tools. Do not install package managers.
+2. Check which providers are available: Claude Code (`~/.claude` exists, and `node --version` is 18 or newer) and the Codex CLI (`codex` on PATH, signed in with ChatGPT). At least one is needed. Report which ones you found.
+3. Clone the repository if it is not already here, then from its root run `swift test`, `node --test bridge/claude-statusline-bridge.test.mjs` and `scripts/build_app.sh`.
+4. Before launching, tell me what the app will change, from the README's "What it changes on your Mac" section.
+5. Launch it with `open "outputs/Usage Monitor.app"`.
+6. If Codex is available, run `"outputs/Usage Monitor.app/Contents/MacOS/UsageMonitor" --check-codex-usage` and confirm it prints usage fields.
+7. If Claude Code is available, confirm `~/.usage-monitor/claude-statusline-bridge.mjs` exists and `~/.claude/settings.json` has a statusLine command that runs it.
+8. Summarize what you verified and tell me the uninstall command from the README.
 
-Safety rules:
-- Do not store or print OAuth tokens, prompts, transcripts, or raw provider API responses.
-- Do not overwrite a user's existing Claude Code status-line command; rely on the installer wrapper.
-- Do not delete user files or build caches outside this repository.
-- If Claude usage is unavailable, verify Codex still works and report that Claude Code must be logged in with Claude.ai.
+Rules:
+- Never print or store OAuth tokens, prompts, transcripts or raw API responses.
+- Never edit ~/.claude/settings.json yourself. The app makes that change and backs up the file first.
+- Do not delete files outside this repository.
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE). The MIT license covers the project code. The Claude and Codex names and logos belong to their respective owners.
 
 ## Connect
 
