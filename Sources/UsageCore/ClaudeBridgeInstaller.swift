@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct ClaudeBridgeInstallResult: Equatable, Sendable {
@@ -7,13 +8,16 @@ public struct ClaudeBridgeInstallResult: Equatable, Sendable {
     public var metadataPath: String
 }
 
-public enum ClaudeBridgeInstallError: Error, LocalizedError {
+public enum ClaudeBridgeInstallError: Error, LocalizedError, Equatable {
+    case settingsChanged
     case missingBridgeSource(String)
     case invalidSettingsJSON(String)
     case unsupportedSettingsRoot(String)
 
     public var errorDescription: String? {
         switch self {
+        case .settingsChanged:
+            return "Claude settings changed during install; try again"
         case .missingBridgeSource(let path):
             return "Claude bridge source was not found at \(path)"
         case .invalidSettingsJSON(let path):
@@ -55,13 +59,14 @@ public struct ClaudeBridgeInstaller: Sendable {
         )
 
         let bridgeDestination = installRoot.appendingPathComponent("claude-statusline-bridge.mjs")
-        if fileManager.fileExists(atPath: bridgeDestination.path) {
-            try fileManager.removeItem(at: bridgeDestination)
+        let bridgeData = try Data(contentsOf: bridgeSourcePath)
+        if try dataIfPresent(at: bridgeDestination) != bridgeData {
+            try atomicWrite(data: bridgeData, to: bridgeDestination, permissions: 0o755)
         }
-        try fileManager.copyItem(at: bridgeSourcePath, to: bridgeDestination)
-        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bridgeDestination.path)
 
-        var settings = try readSettings()
+        let target = settingsPath.resolvingSymlinksInPath()
+        let original = try dataIfPresent(at: target)
+        var settings = try readSettings(original, at: target)
         let previousStatusLine = settings["statusLine"] as? [String: Any]
         let previousCommand = previousStatusLine?["command"] as? String
         let bridgeCommand = makeBridgeCommand(bridgePath: bridgeDestination.path, previousCommand: previousCommand)
@@ -76,14 +81,14 @@ public struct ClaudeBridgeInstaller: Sendable {
         }
 
         let metadataURL = installRoot.appendingPathComponent("claude-settings-install.json")
-        let backupPath = changedSettings ? try backupSettingsIfPresent() : nil
+        let backupPath = changedSettings ? try backupSettings(original, at: target) : nil
         if changedSettings {
-            try writeSettings(settings)
+            try writeSettings(settings, to: target, replacing: original)
         }
         try writeMetadata(
             metadataURL: metadataURL,
             bridgePath: bridgeDestination.path,
-            settingsPath: settingsPath.path,
+            settingsPath: target.path,
             backupPath: backupPath,
             previousStatusLine: previousStatusLine
         )
@@ -96,43 +101,11 @@ public struct ClaudeBridgeInstaller: Sendable {
         )
     }
 
-    private func readSettings() throws -> [String: Any] {
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: settingsPath.path) else {
-            return [:]
-        }
-        let data = try Data(contentsOf: settingsPath)
-        guard !data.isEmpty else {
-            return [:]
-        }
-        guard let object = try? JSONSerialization.jsonObject(with: data) else {
-            throw ClaudeBridgeInstallError.invalidSettingsJSON(settingsPath.path)
-        }
-        guard let dictionary = object as? [String: Any] else {
-            throw ClaudeBridgeInstallError.unsupportedSettingsRoot(settingsPath.path)
-        }
-        return dictionary
-    }
-
-    private func writeSettings(_ settings: [String: Any]) throws {
-        let data = try JSONSerialization.data(
-            withJSONObject: settings,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        )
-        try FileManager.default.createDirectory(
-            at: settingsPath.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try atomicWrite(data: data, to: settingsPath)
-    }
-
-    private func backupSettingsIfPresent() throws -> String? {
-        guard FileManager.default.fileExists(atPath: settingsPath.path) else {
-            return nil
-        }
-        let backupName = "settings.json.backup-usage-monitor-\(backupTimestamp())"
-        let backupURL = settingsPath.deletingLastPathComponent().appendingPathComponent(backupName)
-        try FileManager.default.copyItem(at: settingsPath, to: backupURL)
+    private func backupSettings(_ original: Data?, at target: URL) throws -> String? {
+        guard let original else { return nil }
+        let backupName = "settings.json.backup-usage-monitor-\(backupTimestamp())-\(UUID().uuidString)"
+        let backupURL = target.deletingLastPathComponent().appendingPathComponent(backupName)
+        try atomicWrite(data: original, to: backupURL, permissions: 0o600)
         return backupURL.path
     }
 
@@ -163,16 +136,6 @@ public struct ClaudeBridgeInstaller: Sendable {
         try atomicWrite(data: data, to: metadataURL)
     }
 
-    private func atomicWrite(data: Data, to destination: URL) throws {
-        let temporary = destination.deletingLastPathComponent()
-            .appendingPathComponent(".\(destination.lastPathComponent).tmp-\(UUID().uuidString)")
-        try data.write(to: temporary, options: [.atomic])
-        if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
-        }
-        try FileManager.default.moveItem(at: temporary, to: destination)
-    }
-
     private func makeBridgeCommand(bridgePath: String, previousCommand: String?) -> String {
         let quotedBridge = shellQuote(bridgePath)
         guard
@@ -198,5 +161,66 @@ public struct ClaudeBridgeInstaller: Sendable {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyyMMddHHmmss"
         return formatter.string(from: now())
+    }
+}
+
+private func dataIfPresent(at url: URL) throws -> Data? {
+    do {
+        return try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+        return nil
+    }
+}
+
+private func readSettings(_ original: Data?, at target: URL) throws -> [String: Any] {
+    guard let original, !original.isEmpty else { return [:] }
+    guard let object = try? JSONSerialization.jsonObject(with: original) else {
+        throw ClaudeBridgeInstallError.invalidSettingsJSON(target.path)
+    }
+    guard let dictionary = object as? [String: Any] else {
+        throw ClaudeBridgeInstallError.unsupportedSettingsRoot(target.path)
+    }
+    return dictionary
+}
+
+private func writeSettings(_ settings: [String: Any], to target: URL, replacing original: Data?) throws {
+    let data = try JSONSerialization.data(
+        withJSONObject: settings,
+        options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    )
+    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try atomicWrite(data: data, to: target) {
+        guard try dataIfPresent(at: target) == original else { throw ClaudeBridgeInstallError.settingsChanged }
+    }
+}
+
+private func atomicWrite(data: Data, to destination: URL, permissions: mode_t? = nil,
+                         beforeRename: () throws -> Void = {}) throws {
+    let mode: mode_t
+    if let permissions {
+        mode = permissions
+    } else {
+        var info = stat()
+        if stat(destination.path, &info) == 0 {
+            mode = info.st_mode & 0o7777
+        } else if errno == ENOENT {
+            mode = 0o600
+        } else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+    }
+
+    let temporary = destination.deletingLastPathComponent()
+        .appendingPathComponent(".\(destination.lastPathComponent).tmp-\(UUID().uuidString)")
+    let fd = open(temporary.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+    guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    defer { unlink(temporary.path) }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    try handle.write(contentsOf: data)
+    guard fchmod(fd, mode) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    try handle.close()
+    try beforeRename()
+    guard Darwin.rename(temporary.path, destination.path) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
 }
