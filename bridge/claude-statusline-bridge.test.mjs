@@ -132,7 +132,7 @@ test('OAuth refresh writes Fable and clears it when the provider stops reporting
 
 for (const [reason, accessToken, expiresIn, expectedRequests] of [
   ['expired token', 'test-only', -1000, ''],
-  ['expiring token', 'test-only', 60_000, ''],
+  ['expiring token', 'test-only', 10_000, ''],
   ['missing token', undefined, 3_600_000, ''],
   ['usage GET rejected', 'test-only', 3_600_000, 'GET https://api.anthropic.com/api/oauth/usage\n']
 ]) {
@@ -353,6 +353,28 @@ test('manual refresh skips the normal interval but not the one-minute guard or e
     assert.equal((await scheduledRefresh(request, root, () => time, true)).failureCode, 3);
     assert.equal(calls, 3);
     assert.equal(fs.readFileSync(path.join(root, 'claude-refresh-state.json'), 'utf8'), original);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an expired token keeps the normal cadence and a manual refresh retries after renewal', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-expired-'));
+  try {
+    let time = Date.now();
+    let renewed = false;
+    const request = async () => {
+      if (!renewed) throw Object.assign(new Error('expired'), { status: 401, local: true });
+      return { five_hour: { utilization: 7 } };
+    };
+    for (let i = 0; i < 4; i++) {
+      assert.equal((await scheduledRefresh(request, root, () => time)).failureCode, 2);
+      const state = JSON.parse(fs.readFileSync(path.join(root, 'claude-refresh-state.json'), 'utf8'));
+      assert.equal(state.nextAllowedAt, time + 300_000);
+      assert.equal(state.failures, 0);
+      time += 300_000;
+    }
+    renewed = true;
+    time -= 240_000;
+    assert.equal((await scheduledRefresh(request, root, () => time, true)).snapshot.fiveHour.usedPercent, 7);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

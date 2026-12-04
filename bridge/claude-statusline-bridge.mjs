@@ -13,7 +13,7 @@ const debugEnabled = process.env.USAGE_MONITOR_DEBUG === '1';
 let rawInput = '';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-const REFRESH_SKEW_MS = 5 * 60 * 1000;
+const EXPIRY_SLACK_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 300_000;
 const CAUTIOUS_INTERVAL_MS = 900_000;
@@ -73,7 +73,7 @@ export async function scheduledRefresh(fetchUsage, root = usageMonitorRoot(), no
       ? CAUTIOUS_INTERVAL_MS : POLL_INTERVAL_MS;
     const lastAttemptAt = Number.isFinite(previous.lastAttemptAt) ? previous.lastAttemptAt : previous.nextAllowedAt - interval;
     if (Number.isFinite(previous.nextAllowedAt) && previous.nextAllowedAt > now() &&
-        (!manual || previous.failureCode !== 0 || now() - lastAttemptAt < 60_000)) {
+        (!manual || ![0, 2].includes(previous.failureCode) || now() - lastAttemptAt < 60_000)) {
       return { failureCode: [2, 3, 5, 6].includes(previous.failureCode) ? previous.failureCode : manual ? 7 : 0, snapshot: null };
     }
     const failures = Number.isInteger(previous.failures) ? Math.min(6, Math.max(0, previous.failures)) : 0;
@@ -88,6 +88,11 @@ export async function scheduledRefresh(fetchUsage, root = usageMonitorRoot(), no
       return { failureCode: 0, snapshot };
     } catch (error) {
       const failureCode = ['EACCES', 'EPERM', 'ENOSPC', 'EROFS'].includes(error.code) ? 6 : refreshFailureCode(error);
+      // An expired token is the normal state while Claude Code sits idle. No request was made, so keep the usual cadence.
+      if (error.local) {
+        writeAtomicJSON(stateFile, { nextAllowedAt: now() + interval, failures, failureCode, rateLimitedAt, lastAttemptAt: attemptStartedAt });
+        return { failureCode, snapshot: null };
+      }
       const base = failureCode === 3 ? CAUTIOUS_INTERVAL_MS : interval;
       const backoff = Math.min(3_600_000, base * 2 ** failures);
       writeAtomicJSON(stateFile, {
@@ -274,7 +279,7 @@ function readCredentials() {
 
 function tokenExpiresSoon(expiresAt) {
   const expiry = finiteNumber(expiresAt);
-  return expiry === null || Date.now() + REFRESH_SKEW_MS >= expiry;
+  return expiry === null || Date.now() + EXPIRY_SLACK_MS >= expiry;
 }
 
 async function requestJSON(url, options) {
@@ -306,10 +311,10 @@ function freshAccessToken() {
   try {
     oauth = readCredentials()?.claudeAiOauth;
   } catch {
-    throw authenticationError();
+    throw Object.assign(authenticationError(), { local: true });
   }
   if (!oauth?.accessToken || tokenExpiresSoon(oauth.expiresAt)) {
-    throw authenticationError();
+    throw Object.assign(authenticationError(), { local: true });
   }
   return oauth.accessToken;
 }
