@@ -3,17 +3,19 @@ import Foundation
 enum LoginItemInstaller {
     private static let label = "com.saharmor.coding-agents-monitor"
 
+    static var plistURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    }
+
     static func installForCurrentApp() {
         guard let appURL = currentAppBundleURL() else {
             return
         }
 
         do {
-            let launchAgents = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-            try FileManager.default.createDirectory(at: launchAgents, withIntermediateDirectories: true)
-
-            let plistURL = launchAgents.appendingPathComponent("\(label).plist")
+            let plistURL = Self.plistURL
+            try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let payload = try plistData(appURL: appURL)
 
             if let existing = try? Data(contentsOf: plistURL), existing == payload {
@@ -42,7 +44,7 @@ enum LoginItemInstaller {
         return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     }
 
-    private static func currentAppBundleURL() -> URL? {
+    static func currentAppBundleURL() -> URL? {
         if Bundle.main.bundleURL.pathExtension == "app" {
             return Bundle.main.bundleURL.standardizedFileURL
         }

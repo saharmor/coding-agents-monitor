@@ -13,7 +13,7 @@ public enum ClaudeBridgeInstallError: Error, LocalizedError, Equatable {
     case nodeUnavailable
     case claudeNotFound
     case customConfigDirectory
-    case settingsChanged
+    case settingsChanged(during: String)
     case missingBridgeSource(String)
     case invalidSettingsJSON(String)
     case unsupportedSettingsRoot(String)
@@ -26,8 +26,8 @@ public enum ClaudeBridgeInstallError: Error, LocalizedError, Equatable {
             return "Claude Code not found"
         case .customConfigDirectory:
             return "Custom CLAUDE_CONFIG_DIR is not supported"
-        case .settingsChanged:
-            return "Claude settings changed during install; try again"
+        case .settingsChanged(let operation):
+            return "Claude settings changed during \(operation); try again"
         case .missingBridgeSource(let path):
             return "Claude bridge source was not found at \(path)"
         case .invalidSettingsJSON(let path):
@@ -86,14 +86,15 @@ public struct ClaudeBridgeInstaller: Sendable {
             try atomicWrite(data: bridgeData, to: bridgeDestination, permissions: 0o755)
         }
 
-        let target = settingsPath.resolvingSymlinksInPath()
+        let target = try resolvedSettingsTarget(settingsPath)
         let original = try dataIfPresent(at: target)
         var settings = try readSettings(original, at: target)
         let previousStatusLine = settings["statusLine"] as? [String: Any]
         let previousCommand = previousStatusLine?["command"] as? String
         let metadataURL = installRoot.appendingPathComponent("claude-settings-install.json")
         let hasReceipt = fileManager.fileExists(atPath: metadataURL.path)
-        let changedSettings = !isBridgeCommand(previousCommand, bridgePath: bridgeDestination.path) && (force || !hasReceipt)
+        let usesBridge = bridgePathRange(in: previousCommand ?? "", bridgePath: bridgeDestination.path) != nil
+        let changedSettings = !usesBridge && (force || !hasReceipt)
         var backupPath: String?
         if changedSettings {
             let bridgeCommand = makeBridgeCommand(bridgePath: bridgeDestination.path, previousCommand: previousCommand)
@@ -102,7 +103,7 @@ public struct ClaudeBridgeInstaller: Sendable {
             nextStatusLine["command"] = bridgeCommand
             settings["statusLine"] = nextStatusLine
             backupPath = try backupSettings(original, at: target)
-            try writeSettings(settings, to: target, replacing: original)
+            try writeSettings(settings, to: target, replacing: original, during: "install")
             try writeMetadata(
                 metadataURL: metadataURL,
                 bridgePath: bridgeDestination.path,
@@ -182,16 +183,15 @@ public struct ClaudeBridgeInstaller: Sendable {
     }
 }
 
-private func isBridgeCommand(_ command: String?, bridgePath: String) -> Bool {
-    guard let command else { return false }
-    return command.contains(bridgePath) || command.contains(shellQuote(bridgePath))
+func bridgePathRange(in command: String, bridgePath: String) -> Range<String.Index>? {
+    command.range(of: shellQuote(bridgePath)) ?? command.range(of: bridgePath)
 }
 
 private func shellQuote(_ value: String) -> String {
     "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
 }
 
-private func dataIfPresent(at url: URL) throws -> Data? {
+func dataIfPresent(at url: URL) throws -> Data? {
     do {
         return try Data(contentsOf: url)
     } catch CocoaError.fileReadNoSuchFile {
@@ -199,7 +199,17 @@ private func dataIfPresent(at url: URL) throws -> Data? {
     }
 }
 
-private func readSettings(_ original: Data?, at target: URL) throws -> [String: Any] {
+func resolvedSettingsTarget(_ path: URL) throws -> URL {
+    var target = path.resolvingSymlinksInPath()
+    // Foundation leaves a dangling settings link unresolved when its target is still new.
+    for _ in 0..<MAXSYMLINKS {
+        guard let link = try? FileManager.default.destinationOfSymbolicLink(atPath: target.path) else { return target }
+        target = URL(fileURLWithPath: link, relativeTo: target.deletingLastPathComponent()).absoluteURL
+    }
+    throw POSIXError(.ELOOP)
+}
+
+func readSettings(_ original: Data?, at target: URL) throws -> [String: Any] {
     guard let original, !original.isEmpty else { return [:] }
     guard let object = try? JSONSerialization.jsonObject(with: original) else {
         throw ClaudeBridgeInstallError.invalidSettingsJSON(target.path)
@@ -210,14 +220,14 @@ private func readSettings(_ original: Data?, at target: URL) throws -> [String: 
     return dictionary
 }
 
-private func writeSettings(_ settings: [String: Any], to target: URL, replacing original: Data?) throws {
+func writeSettings(_ settings: [String: Any], to target: URL, replacing original: Data?, during operation: String) throws {
     let data = try JSONSerialization.data(
         withJSONObject: settings,
         options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     )
     try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
     try atomicWrite(data: data, to: target) {
-        guard try dataIfPresent(at: target) == original else { throw ClaudeBridgeInstallError.settingsChanged }
+        guard try dataIfPresent(at: target) == original else { throw ClaudeBridgeInstallError.settingsChanged(during: operation) }
     }
 }
 

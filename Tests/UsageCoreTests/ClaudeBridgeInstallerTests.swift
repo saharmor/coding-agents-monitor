@@ -122,7 +122,7 @@ import Testing
         return Date()
     })
 
-    #expect(throws: ClaudeBridgeInstallError.settingsChanged) { try installer.install(node: root.appendingPathComponent("node"), configDirectory: nil) }
+    #expect(throws: ClaudeBridgeInstallError.settingsChanged(during: "install")) { try installer.install(node: root.appendingPathComponent("node"), configDirectory: nil) }
     #expect(try Data(contentsOf: settings) == edit)
     #expect(try manager.contentsOfDirectory(atPath: root.path).allSatisfy { !$0.contains(".tmp-") })
 }
