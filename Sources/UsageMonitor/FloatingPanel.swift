@@ -11,6 +11,7 @@ extension Notification.Name {
 @MainActor
 final class FloatingPanelController: NSObject, NSWindowDelegate {
     private let window: NSPanel
+    private let defaultOrigin = NSPoint(x: 80, y: 620)
     private let defaultsKey = "floatingPanelFrame"
     private let collapsedDefaultsKey = "usageWidgetCollapsed"
     private let snoozeUntilDefaultsKey = "usageWidgetSnoozeUntil"
@@ -27,7 +28,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         isCollapsed = UserDefaults.standard.bool(forKey: collapsedDefaultsKey)
         collapsedSize.width = contentView.collapsedWidth
         let initialSize = isCollapsed ? collapsedSize : compactSize
-        let defaultFrame = NSRect(x: 80, y: 620, width: initialSize.width, height: initialSize.height)
+        let defaultFrame = NSRect(origin: defaultOrigin, size: initialSize)
         window = NSPanel(
             contentRect: defaultFrame,
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
@@ -92,15 +93,26 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     }
 
     func show(userInitiated: Bool = false) {
+        if !userInitiated && scheduleActiveSnoozeIfNeeded() { return }
+        moveToVisibleScreenIfNeeded()
         if userInitiated {
             snoozeTimer?.invalidate()
             snoozeTimer = nil
             UserDefaults.standard.removeObject(forKey: snoozeUntilDefaultsKey)
             NSApp.unhide(nil)
-        } else if scheduleActiveSnoozeIfNeeded() {
-            return
         }
         window.orderFrontRegardless()
+    }
+
+    private func moveToVisibleScreenIfNeeded() {
+        let frame = window.frame
+        guard !NSScreen.screens.contains(where: { NSIntersectsRect($0.visibleFrame, frame) }),
+              let screen = NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        window.setFrameOrigin(NSPoint(
+            x: max(visible.minX, min(screen.frame.minX + defaultOrigin.x, visible.maxX - frame.width)),
+            y: max(visible.minY, min(screen.frame.minY + defaultOrigin.y, visible.maxY - frame.height))
+        ))
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -194,6 +206,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         snoozeTimer?.invalidate()
         snoozeTimer = nil
         UserDefaults.standard.removeObject(forKey: snoozeUntilDefaultsKey)
+        moveToVisibleScreenIfNeeded()
         window.orderFrontRegardless()
     }
 
