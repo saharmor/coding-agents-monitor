@@ -19,7 +19,8 @@ public enum CodexAccountError: Error, LocalizedError, Sendable {
 // A short-lived, quota-only RPC connection. No threads, turns, or token reads.
 public final class CodexAccountReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "usage-monitor.codex-account", qos: .utility)
-    private let executable: URL?
+    private var executable: URL?
+    private let discoverExecutable: (@Sendable () -> URL?)?
     private let arguments: [String]
     private let timeout: TimeInterval
     private var process: Process?
@@ -32,9 +33,10 @@ public final class CodexAccountReader: @unchecked Sendable {
     private var initialized = false
     private var completion: (@Sendable (Result<UsageSnapshot, CodexAccountError>) -> Void)?
 
-    public init(executable: URL? = CodexAccountReader.findExecutable(),
-                arguments: [String] = ["app-server"], timeout: TimeInterval = 15) {
+    public init(executable: URL? = nil, arguments: [String] = ["app-server"], timeout: TimeInterval = 15,
+                discoverExecutable: @escaping @Sendable () -> URL? = CodexAccountReader.findExecutable) {
         self.executable = executable
+        self.discoverExecutable = executable == nil ? discoverExecutable : nil
         self.arguments = arguments
         self.timeout = timeout
     }
@@ -49,6 +51,10 @@ public final class CodexAccountReader: @unchecked Sendable {
 
     private func start(completion: @escaping @Sendable (Result<UsageSnapshot, CodexAccountError>) -> Void) {
         guard self.completion == nil else { completion(.failure(.busy)); return }
+        if let discoverExecutable,
+           executable.map({ FileManager.default.isExecutableFile(atPath: $0.path) }) != true {
+            executable = discoverExecutable()
+        }
         guard let executable else { completion(.failure(.unavailable)); return }
         self.completion = completion
         requestID = UUID()

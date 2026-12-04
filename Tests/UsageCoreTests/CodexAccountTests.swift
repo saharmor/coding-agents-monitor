@@ -58,11 +58,12 @@ import Testing
     #expect(UsageFreshness.nextRefresh(after: snapshot, now: now.addingTimeInterval(-120)) == 60)
 }
 
+private let accountServerFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("Fixtures/account-server.sh")
+
 private func fixtureReader(_ mode: String, timeout: TimeInterval = 2) -> CodexAccountReader {
-    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("Fixtures/account-server.sh")
-    return CodexAccountReader(executable: URL(fileURLWithPath: "/bin/sh"),
-                              arguments: [script.path, mode], timeout: timeout)
+    CodexAccountReader(executable: URL(fileURLWithPath: "/bin/sh"),
+                       arguments: [accountServerFixture.path, mode], timeout: timeout)
 }
 
 @Test func accountReaderHandlesPartialRepliesAndIgnoresCachedNotifications() async throws {
@@ -95,6 +96,41 @@ func accountReaderCompletesOnFailures(_ mode: String) async {
         reader.read { continuation.resume(returning: $0) }
     }
     #expect(throws: CodexAccountError.requestFailed) { try result.get() }
+}
+
+@Test func accountReaderFindsCodexAfterInstallAndMove() async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+    let original = root.appendingPathComponent("codex")
+    let moved = root.appendingPathComponent("moved-codex")
+    let discover: @Sendable () -> URL? = {
+        [original, moved].first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+    let reader = CodexAccountReader(arguments: ["success"], timeout: 2, discoverExecutable: discover)
+    func read(_ reader: CodexAccountReader) async -> Result<UsageSnapshot, CodexAccountError> {
+        await withCheckedContinuation { continuation in
+            reader.read { continuation.resume(returning: $0) }
+        }
+    }
+
+    let missing = await read(reader)
+    #expect(throws: CodexAccountError.unavailable) { try missing.get() }
+
+    try files.copyItem(at: accountServerFixture, to: original)
+    try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: original.path)
+    let installed = try await read(reader).get()
+    #expect(installed.sevenDay?.usedPercent == 2)
+
+    try files.moveItem(at: original, to: moved)
+    let relocated = try await read(reader).get()
+    #expect(relocated.sevenDay?.usedPercent == 2)
+
+    let pinned = CodexAccountReader(executable: original, arguments: ["success"], timeout: 2,
+                                    discoverExecutable: discover)
+    let missingPinned = await read(pinned)
+    #expect(throws: CodexAccountError.requestFailed) { try missingPinned.get() }
 }
 
 @Test func accountReaderCancellationCompletes() async {
